@@ -106,13 +106,13 @@ def fetch_reader_documents(
 
         if status == 429:
             wait = int(headers.get("Retry-After", "60"))
-            print(f"Reader rate limit. Waiting {wait}s.")
+            print(f"Readwise Reader rate limit. Waiting {wait}s.")
             time.sleep(wait)
             continue
         if status in (401, 403):
-            raise FatalError("Reader rejected the token. Check READWISE_TOKEN.")
+            raise FatalError("Readwise Reader rejected the token. Check READWISE_TOKEN.")
         if status != 200:
-            raise FatalError(f"Reader list failed: HTTP {status}: {body[:200]!r}")
+            raise FatalError(f"Readwise Reader list failed: HTTP {status}: {body[:200]!r}")
 
         data = json.loads(body)
         docs.extend(data.get("results", []))
@@ -152,7 +152,7 @@ def parse_args() -> argparse.Namespace:
         "--location",
         action="append",
         choices=ALL_LOCATIONS,
-        help="Reader location to check. Repeat for more. Default: new, later, shortlist.",
+        help="Readwise Reader location to check. Repeat for more. Default: new, later, shortlist.",
     )
     p.add_argument("--tag", help="Only send documents with this Reader tag.")
     p.add_argument("--full", action="store_true", help="Check all documents, not only ones updated since the last run.")
@@ -194,7 +194,7 @@ def main() -> int:
 
     pending = [d for d in docs if is_sendable(d) and d["id"] not in synced]
     since = f"updated since {updated_after}" if updated_after else "all"
-    print(f"Reader ({', '.join(locations)}; {since}): {len(docs)} found, {len(pending)} to send.")
+    print(f"Readwise Reader ({', '.join(locations)}; {since}): {len(docs)} found, {len(pending)} to send.")
     if args.limit:
         pending = pending[: args.limit]
 

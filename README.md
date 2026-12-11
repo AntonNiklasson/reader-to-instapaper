@@ -77,7 +77,7 @@ launchctl print gui/$(id -u)/local.reader-to-instapaper   # job status, last exi
 launchctl kickstart gui/$(id -u)/local.reader-to-instapaper  # run now
 ```
 
-- `error: Reader rejected the token`: check `READWISE_TOKEN`.
+- `error: Readwise Reader rejected the token`: check `READWISE_TOKEN`.
 - `error: Instapaper rejected the credentials`: check `INSTAPAPER_USERNAME` / `INSTAPAPER_PASSWORD`.
 - `failed (HTTP 400)`: bad URL or Instapaper rate limit. The next run tries again.
 - Article missing on the Kobo: check that it is in Instapaper's Home list (not a folder). Then sync the Kobo.

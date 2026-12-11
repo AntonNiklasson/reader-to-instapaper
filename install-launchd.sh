@@ -1,6 +1,6 @@
 #!/bin/sh
 # Install a launchd job that runs sync.py every 15 minutes.
-# Remove it: launchctl bootout gui/$(id -u)/local.reader-to-instapaper && rm "$PLIST"
+# Remove it: launchctl bootout gui/$(id -u)/local.reader-to-instapaper && rm ~/Library/LaunchAgents/local.reader-to-instapaper.plist
 set -eu
 
 LABEL="local.reader-to-instapaper"

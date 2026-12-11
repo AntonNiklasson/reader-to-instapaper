@@ -154,7 +154,7 @@ def parse_args() -> argparse.Namespace:
         choices=ALL_LOCATIONS,
         help="Readwise Reader location to check. Repeat for more. Default: new, later, shortlist.",
     )
-    p.add_argument("--tag", help="Only send documents with this Reader tag.")
+    p.add_argument("--tag", help="Only send documents with this Readwise Reader tag.")
     p.add_argument("--full", action="store_true", help="Check all documents, not only ones updated since the last run.")
     p.add_argument("--dry-run", action="store_true", help="Print what to send. Send nothing. Change no state.")
     p.add_argument("--limit", type=int, default=0, help="Send at most N documents.")

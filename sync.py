@@ -132,6 +132,16 @@ def is_sendable(doc: dict) -> bool:
 
 
 def send_to_instapaper(username: str, password: str, url: str, title: str) -> int:
+    token = os.environ.get("INSTAPAPER_ACCESS_TOKEN", "")
+    if token:
+        req = urllib.request.Request(
+            "https://www.instapaper.com/api/2/bookmarks",
+            data=json.dumps({"url": url, "title": title}).encode(),
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            method="POST",
+        )
+        status, _, _ = http(req)
+        return 201 if status == 200 else status
     auth = base64.b64encode(f"{username}:{password}".encode()).decode()
     form = {"url": url}
     if title:
@@ -144,6 +154,121 @@ def send_to_instapaper(username: str, password: str, url: str, title: str) -> in
     )
     status, _, _ = http(req)
     return status
+
+
+def sync_archives(token: str, state: dict, dry_run: bool = False) -> int:
+    """Apply explicit Instapaper archives to previously sent Reader documents."""
+    ip_token = os.environ.get("INSTAPAPER_ACCESS_TOKEN")
+    if not ip_token:
+        print("Archive sync skipped: INSTAPAPER_ACCESS_TOKEN is not set.")
+        return 0
+    archived_urls = set()
+    offset = 0
+    while True:
+        query = urllib.parse.urlencode({"section": "archive", "limit": 500, "offset": offset})
+        req = urllib.request.Request(
+            f"https://www.instapaper.com/api/2/bookmarks?{query}",
+            headers={"Authorization": f"Bearer {ip_token}"},
+        )
+        status, _, body = http(req)
+        if status != 200:
+            raise FatalError(f"Instapaper archive list failed: HTTP {status}")
+        bookmarks = json.loads(body)["bookmarks"]
+        archived_urls.update(b["url"] for b in bookmarks if b.get("archived") and b.get("url"))
+        if len(bookmarks) < 500:
+            break
+        offset += len(bookmarks)
+
+    failed = archived = 0
+    for doc_id, item in state["synced"].items():
+        if item.get("marked_only") or item.get("archived_in_reader_at") or item.get("url") not in archived_urls:
+            continue
+        if dry_run:
+            print(f"  would archive in Reader: {item.get('title') or item['url']}")
+            continue
+        req = urllib.request.Request(
+            f"https://readwise.io/api/v3/update/{urllib.parse.quote(doc_id, safe='')}/",
+            data=json.dumps({"location": "archive"}).encode(),
+            headers={"Authorization": f"Token {token}", "Content-Type": "application/json"},
+            method="PATCH",
+        )
+        status, _, _ = http(req)
+        if status == 200:
+            item["archived_in_reader_at"] = now_utc().isoformat(timespec="seconds")
+            save_state(state)
+            archived += 1
+            print(f"  archived in Reader: {item.get('title') or item['url']}")
+        elif status in (401, 403):
+            raise FatalError("Readwise rejected archive update authentication.")
+        else:
+            failed += 1
+            print(f"  archive failed (HTTP {status}), retry next run: {item.get('title') or item['url']}")
+        time.sleep(1.3)  # Reader update limit: 50/minute.
+    print(f"Archive sync: {archived} archived in Reader, {failed} failed.")
+    return failed
+
+
+def sync_reader_archives(token: str, state: dict, dry_run: bool = False) -> int:
+    """Mirror Reader archives to known, previously sent Instapaper bookmarks."""
+    ip_token = os.environ.get("INSTAPAPER_ACCESS_TOKEN")
+    if not ip_token:
+        return 0
+    reader_ids = {d["id"] for d in fetch_reader_documents(token, "archive", None, None)}
+    candidates = {key: item for key, item in state["synced"].items()
+                  if key in reader_ids and not item.get("marked_only")
+                  and not item.get("archived_in_instapaper_at")}
+    if not candidates:
+        return 0
+    by_url = {}
+    offset = 0
+    while True:
+        query = urllib.parse.urlencode({"since": 1, "limit": 500, "offset": offset})
+        req = urllib.request.Request(
+            f"https://www.instapaper.com/api/2/bookmarks?{query}",
+            headers={"Authorization": f"Bearer {ip_token}"},
+        )
+        status, _, body = http(req)
+        if status != 200:
+            raise FatalError(f"Instapaper bookmark list failed: HTTP {status}")
+        page = json.loads(body)
+        for bookmark in page["bookmarks"]:
+            if bookmark.get("url"):
+                by_url[bookmark["url"]] = bookmark
+        count = len(page["bookmarks"]) + len(page.get("deleted_ids", []))
+        if count < 500:
+            break
+        offset += count
+    failed = archived = 0
+    for doc_id, item in candidates.items():
+        bookmark = by_url.get(item["url"])
+        if not bookmark:
+            continue  # Deleted/missing bookmarks are never recreated.
+        if dry_run:
+            if not bookmark["archived"]:
+                print(f"  would archive in Instapaper: {item.get('title') or item['url']}")
+            continue
+        if not bookmark["archived"]:
+            req = urllib.request.Request(
+                f"https://www.instapaper.com/api/2/bookmarks/{bookmark['id']}/move",
+                data=json.dumps({"section": "archive"}).encode(),
+                headers={"Authorization": f"Bearer {ip_token}", "Content-Type": "application/json"},
+                method="POST",
+            )
+            status, _, _ = http(req)
+            if status != 200:
+                if status in (401, 403):
+                    raise FatalError("Instapaper rejected archive update authentication.")
+                failed += 1
+                print(f"  Instapaper archive failed (HTTP {status}), retry next run.")
+                continue
+            archived += 1
+            print(f"  archived in Instapaper: {item.get('title') or item['url']}")
+        item["archived_in_instapaper_at"] = now_utc().isoformat(timespec="seconds")
+        # Prevent our own archive from being treated as a new reverse event.
+        item.setdefault("archived_in_reader_at", now_utc().isoformat(timespec="seconds"))
+        save_state(state)
+    print(f"Reader archive sync: {archived} archived in Instapaper, {failed} failed.")
+    return failed
 
 
 def parse_args() -> argparse.Namespace:
@@ -206,6 +331,11 @@ def main() -> int:
             **extra,
         }
 
+    archive_failed = 0 if args.mark_existing else sync_archives(token, state, args.dry_run)
+
+    if not args.mark_existing:
+        archive_failed += sync_reader_archives(token, state, args.dry_run)
+
     if args.dry_run:
         for doc in pending:
             print(f"  would send: [{doc['category']}] {doc.get('title') or doc['source_url']}")
@@ -221,10 +351,11 @@ def main() -> int:
         print(f"Marked {len(pending)} documents as sent.")
         return 0
 
-    username = require_env("INSTAPAPER_USERNAME") if pending else ""
+    username = require_env("INSTAPAPER_USERNAME") if pending and not os.environ.get("INSTAPAPER_ACCESS_TOKEN") else ""
     password = os.environ.get("INSTAPAPER_PASSWORD", "")
 
-    sent = failed = 0
+    sent = 0
+    failed = archive_failed
     for doc in pending:
         url, title = doc["source_url"], doc.get("title") or ""
         status = send_to_instapaper(username, password, url, title)
@@ -233,8 +364,8 @@ def main() -> int:
             record(doc)
             save_state(state)
             print(f"  sent: {title or url}")
-        elif status == 403:
-            raise FatalError("Instapaper rejected the credentials. Check INSTAPAPER_USERNAME/PASSWORD.")
+        elif status in (401, 403):
+            raise FatalError("Instapaper rejected the credentials. Check INSTAPAPER_ACCESS_TOKEN or INSTAPAPER_USERNAME/PASSWORD.")
         else:
             # 400 = bad request or rate limit. 500 = Instapaper error. Retry next run.
             failed += 1

@@ -88,11 +88,24 @@ The script reads `.env` on every run; credential changes need no service reload.
 - Kobo highlights on Instapaper articles don't sync anywhere. Kobo's Instapaper integration doesn't support highlights.
 - Archiving an article in Readwise Reader archives its matching Instapaper bookmark on the next run. Only previously sent entries are included; deleted bookmarks are never recreated.
 - With an Instapaper token, each run checks the Instapaper archive and archives matching Reader documents previously sent by this script (exact source URL match). Entries skipped with `--mark-existing` are excluded.
-- Each successful archive in either direction is recorded locally and applied once. Unarchiving, deleting, reading progress, and highlights are not synced back. Reopening an article in Reader does not cause it to be archived again.
+- Each successful archive in either direction is recorded locally and applied once. Unarchiving, reading progress, and highlights are not synced back. Reopening an article in Reader does not cause it to be archived again.
 - `--dry-run` previews archive changes without writing; `--mark-existing` does not run archive sync. Failed updates retry on the next run.
-- The script adds articles to Instapaper and mirrors archives in both directions. It never deletes anything.
+- The script adds articles to Instapaper and mirrors archives in both directions. Explicit Instapaper deletions also delete their matching Reader documents (including their highlights and notes).
 
 ## Notes
 
 - `synced.json` is local state. If you delete it, the script sends the whole Library again. Instapaper moves duplicates to the top of the list but doesn't create a second copy.
 - Kobo shows only Instapaper's main list. It doesn't show articles in folders.
+
+## Likes and deletions
+
+Instapaper likes (including likes synced from Kobo) add a `liked` tag to the matching
+Reader document. Existing tags are preserved. This is additive: unliking does not
+remove the Reader tag. Only documents sent by this script are included.
+
+Explicit Instapaper deleted IDs delete the matching Reader document, including its
+highlights and notes. Bookmark IDs are recorded when observed, so deletions made
+before the first ID mapping cannot be matched and are left alone. Missing URLs
+alone never trigger deletion. Deleted entries remain in local state to prevent
+resending. Failed writes retry; `--dry-run` previews likes and deletions without
+changing local or remote state. `--mark-existing` skips these operations.

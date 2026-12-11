@@ -181,7 +181,7 @@ def sync_archives(token: str, state: dict, dry_run: bool = False) -> int:
 
     failed = archived = 0
     for doc_id, item in state["synced"].items():
-        if item.get("marked_only") or item.get("archived_in_reader_at") or item.get("url") not in archived_urls:
+        if item.get("deleted_in_reader_at") or item.get("marked_only") or item.get("archived_in_reader_at") or item.get("url") not in archived_urls:
             continue
         if dry_run:
             print(f"  would archive in Reader: {item.get('title') or item['url']}")
@@ -215,7 +215,7 @@ def sync_reader_archives(token: str, state: dict, dry_run: bool = False) -> int:
         return 0
     reader_ids = {d["id"] for d in fetch_reader_documents(token, "archive", None, None)}
     candidates = {key: item for key, item in state["synced"].items()
-                  if key in reader_ids and not item.get("marked_only")
+                  if key in reader_ids and not item.get("deleted_in_reader_at") and not item.get("marked_only")
                   and not item.get("archived_in_instapaper_at")}
     if not candidates:
         return 0
@@ -268,6 +268,96 @@ def sync_reader_archives(token: str, state: dict, dry_run: bool = False) -> int:
         item.setdefault("archived_in_reader_at", now_utc().isoformat(timespec="seconds"))
         save_state(state)
     print(f"Reader archive sync: {archived} archived in Instapaper, {failed} failed.")
+    return failed
+
+
+def sync_likes_and_deletions(token: str, state: dict, dry_run: bool = False) -> int:
+    """Use explicit deleted IDs; missing URLs alone never authorize deletion."""
+    ip_token = os.environ.get("INSTAPAPER_ACCESS_TOKEN")
+    if not ip_token:
+        return 0
+    by_url, deleted_ids = {}, set()
+    offset = 0
+    while True:
+        query = urllib.parse.urlencode({"since": 1, "limit": 500, "offset": offset})
+        status, _, body = http(urllib.request.Request(
+            f"https://www.instapaper.com/api/2/bookmarks?{query}",
+            headers={"Authorization": f"Bearer {ip_token}"},
+        ))
+        if status != 200:
+            raise FatalError(f"Instapaper changes list failed: HTTP {status}")
+        page = json.loads(body)
+        for bookmark in page["bookmarks"]:
+            if bookmark.get("url"):
+                by_url[bookmark["url"]] = bookmark
+        deleted_ids.update(page.get("deleted_ids", []))
+        count = len(page["bookmarks"]) + len(page.get("deleted_ids", []))
+        if count < 500:
+            break
+        offset += count
+    failed = liked = deleted = 0
+    for doc_id, item in state["synced"].items():
+        if item.get("marked_only") or item.get("deleted_in_reader_at"):
+            continue
+        bookmark = by_url.get(item["url"])
+        # Prefer the stored identity: a URL may have been deleted and saved again.
+        bookmark_id = item.get("instapaper_id")
+        if bookmark_id is None and bookmark:
+            bookmark_id = bookmark["id"]
+            if not dry_run:
+                item["instapaper_id"] = bookmark_id
+        deleting = bookmark_id is not None and bookmark_id in deleted_ids
+        liking = (bookmark and bookmark["id"] == bookmark_id
+                  and bookmark.get("liked") and not item.get("liked_in_reader_at"))
+        if not deleting and not liking:
+            continue
+        action = "delete" if deleting else "tag liked"
+        if dry_run:
+            print(f"  would {action} in Reader: {item.get('title') or item['url']}")
+            continue
+        encoded_id = urllib.parse.quote(doc_id, safe="")
+        headers = {"Authorization": f"Token {token}"}
+        if deleting:
+            req = urllib.request.Request(
+                f"https://readwise.io/api/v3/delete/{encoded_id}/",
+                headers=headers, method="DELETE",
+            )
+        else:
+            # Reader's tags update replaces the list, so read current tags first.
+            status, _, body = http(urllib.request.Request(
+                f"https://readwise.io/api/v3/list/?id={encoded_id}", headers=headers,
+            ))
+            if status != 200:
+                failed += 1
+                continue
+            docs = json.loads(body)["results"]
+            if not docs:
+                continue
+            tags = docs[0].get("tags") or {}
+            names = [v.get("name", k) for k, v in tags.items()] if isinstance(tags, dict) else list(tags)
+            if "liked" not in names:
+                names.append("liked")
+            req = urllib.request.Request(
+                f"https://readwise.io/api/v3/update/{encoded_id}/",
+                data=json.dumps({"tags": names}).encode(),
+                headers={**headers, "Content-Type": "application/json"}, method="PATCH",
+            )
+        status, _, _ = http(req)
+        if status in ((204, 404) if deleting else (200,)):
+            item["deleted_in_reader_at" if deleting else "liked_in_reader_at"] = now_utc().isoformat(timespec="seconds")
+            save_state(state)
+            deleted += int(deleting)
+            liked += int(not deleting)
+            print(f"  {action} in Reader: {item.get('title') or item['url']}")
+        elif status in (401, 403):
+            raise FatalError("Readwise rejected like/delete authentication.")
+        else:
+            failed += 1
+            print(f"  {action} failed (HTTP {status}), retry next run.")
+        time.sleep(3.1)  # Reader deletes: 20/minute.
+    if not dry_run:
+        save_state(state)
+    print(f"Likes/deletions: {liked} tagged, {deleted} deleted in Reader, {failed} failed.")
     return failed
 
 
@@ -331,7 +421,10 @@ def main() -> int:
             **extra,
         }
 
-    archive_failed = 0 if args.mark_existing else sync_archives(token, state, args.dry_run)
+    archive_failed = 0
+    if not args.mark_existing:
+        archive_failed += sync_likes_and_deletions(token, state, args.dry_run)
+        archive_failed += sync_archives(token, state, args.dry_run)
 
     if not args.mark_existing:
         archive_failed += sync_reader_archives(token, state, args.dry_run)

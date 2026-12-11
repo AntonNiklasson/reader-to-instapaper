@@ -20,29 +20,29 @@ Instapaper fetches and parses each URL again. Paywalled pages can arrive incompl
 
 Requires macOS (for the schedule) and Python 3.9+ (the macOS system `python3` works). A free Instapaper account is enough.
 
-1. Create the config file:
-   ```sh
-   cp .env.example .env
-   ```
-2. Set `READWISE_TOKEN`. Get the token at https://readwise.io/access_token.
-3. Set `INSTAPAPER_USERNAME` (your login email) and `INSTAPAPER_PASSWORD`. If the account has no password, leave it empty.
-4. In Readwise Reader, open Preferences → Integrations. If Instapaper is connected, disconnect it. Otherwise Readwise Reader imports the sent articles back.
-5. Check what the script will send:
-   ```sh
-   ./sync.py --dry-run
-   ```
-6. Do the first run. Pick one:
-   ```sh
-   ./sync.py                  # send the whole Library backlog
-   ./sync.py --mark-existing  # skip the backlog, send only new saves from now on
-   ```
-7. Install the schedule (every 15 min, also runs at login):
-   ```sh
-   ./install-launchd.sh
-   INTERVAL=600 ./install-launchd.sh   # other interval, in seconds
-   ```
-   If you move the folder or change Python, run the installer again. It stores absolute paths.
-8. On the Kobo, connect Instapaper (More → Instapaper) and sync.
+Open a coding agent (for example Claude Code) in this folder and paste this prompt:
+
+```text
+Set up reader-to-instapaper in this folder on this Mac. Read README.md and sync.py first.
+
+1. Check that python3 is 3.9 or newer.
+2. If .env doesn't exist, copy .env.example to .env.
+3. Ask me to fill in .env myself in my editor: READWISE_TOKEN (from https://readwise.io/access_token),
+   INSTAPAPER_USERNAME (login email), INSTAPAPER_PASSWORD (empty if the account has none).
+   Don't ask me to paste secrets into the chat. Wait until I confirm.
+4. Tell me to disconnect Instapaper in Readwise Reader → Preferences → Integrations, if it is connected.
+   Otherwise Readwise Reader imports the sent articles back. Wait until I confirm.
+5. Run ./sync.py --dry-run. Show me the count and a few titles. If it fails, fix the cause with me.
+6. Ask me: send the whole Library backlog (./sync.py) or only new saves (./sync.py --mark-existing)?
+   Run what I pick.
+7. Run ./install-launchd.sh to schedule a run every 15 minutes. Then show the last lines of sync.log
+   and the output of: launchctl print gui/$(id -u)/local.reader-to-instapaper | grep -E "state|last exit"
+8. Tell me to connect Instapaper on the Kobo (More → Instapaper) and sync it.
+
+Never commit .env or synced.json.
+```
+
+If you move the folder or change Python, run `./install-launchd.sh` again. It stores absolute paths.
 
 ## How runs work
 
@@ -50,37 +50,6 @@ Requires macOS (for the schedule) and Python 3.9+ (the macOS system `python3` wo
 - Once a day, a run checks the whole Library.
 - If a send fails, the run keeps the old check time. The next run tries again.
 - Exit codes: `0` ok, `1` some sends failed, `2` config/auth error.
-
-## Options
-
-```sh
-./sync.py --dry-run                     # print, send nothing, change no state
-./sync.py --full                        # check the whole Library now
-./sync.py --limit 5                     # send at most 5
-./sync.py --tag kobo                    # only one Readwise Reader tag
-./sync.py --location later              # only one location (repeat for more)
-./sync.py --mark-existing               # record matches as sent, send nothing
-```
-
-## Stop the schedule
-
-```sh
-launchctl bootout gui/$(id -u)/local.reader-to-instapaper
-rm ~/Library/LaunchAgents/local.reader-to-instapaper.plist
-```
-
-## Troubleshooting
-
-```sh
-tail -f sync.log                                          # scheduled run output
-launchctl print gui/$(id -u)/local.reader-to-instapaper   # job status, last exit code
-launchctl kickstart gui/$(id -u)/local.reader-to-instapaper  # run now
-```
-
-- `error: Readwise Reader rejected the token`: check `READWISE_TOKEN`.
-- `error: Instapaper rejected the credentials`: check `INSTAPAPER_USERNAME` / `INSTAPAPER_PASSWORD`.
-- `failed (HTTP 400)`: bad URL or Instapaper rate limit. The next run tries again.
-- Article missing on the Kobo: check that it is in Instapaper's Home list (not a folder). Then sync the Kobo.
 
 ## Limitations
 

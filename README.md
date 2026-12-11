@@ -54,14 +54,14 @@ If you move the folder or change Python, run `./install-launchd.sh` again. It st
 validating your token. Keep `.env` private (`chmod 600 .env`). A dry run checks
 Readwise access only; validate the Instapaper token with an authenticated read request.
 
-## Linux schedule (burk)
+## Linux schedule
 
-The checkout on burk is `/home/anton/reader-to-instapaper`. User units live in
+For a checkout at `/path/to/reader-to-instapaper`, user units live in
 `~/.config/systemd/user/reader-to-instapaper.service` and
 `~/.config/systemd/user/reader-to-instapaper.timer`. The service runs
-`/usr/bin/python3 /home/anton/reader-to-instapaper/sync.py` with that checkout as its
+`/usr/bin/python3 /path/to/reader-to-instapaper/sync.py` with that checkout as its
 working directory and `UMask=0077`. The timer uses `OnCalendar=*:0/15` and
-`Persistent=true`. User lingering is enabled so the schedule runs while logged out.
+`Persistent=true`. Enable user lingering with `loginctl enable-linger "$USER"` if the schedule should run while logged out.
 These units are installed locally; `install-launchd.sh` does not install them.
 
 ```sh

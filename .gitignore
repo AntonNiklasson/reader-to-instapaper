@@ -1,0 +1,5 @@
+.env
+synced.json
+*.tmp
+*.log
+__pycache__/
